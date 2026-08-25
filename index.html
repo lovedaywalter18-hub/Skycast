@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0f172a">
+<title>SkyCast Pro</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{
+  --bg1: #0f172a; --bg2: #020617;
+  --card: rgba(30,41,59,0.6);
+  --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+}
+*{box-sizing:border-box; margin:0; padding:0; font-family:Inter, system-ui, sans-serif}
+body{
+  color:var(--text); display:flex; justify-content:center; padding:20px; min-height:100vh;
+  background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
+  transition: background 0.8s ease;
+}
+body.clear{--bg1:#0ea5e9; --bg2:#0284c7}
+body.clouds{--bg1:#475569; --bg2:#334155}
+body.rain{--bg1:#1e3a8a; --bg2:#1e293b}
+body.snow{--bg1:#e0f2fe; --bg2:#bae6fd; --text:#0f172a; --muted:#475569}
+.app{width:100%; max-width:900px}
+.header{display:flex; justify-content:space-between; align-items:center; margin-bottom:16px}
+h1{color:var(--accent)}
+.search{display:flex; gap:8px; margin-bottom:12px}
+.search input{flex:1; padding:12px 16px; border-radius:12px; border:1px solid rgba(255,255,255,0.1); background:var(--card); backdrop-filter:blur(10px); color:var(--text); font-size:1rem}
+.search button{padding:12px 16px; border:none; border-radius:12px; background:var(--accent); color:#0f172a; font-weight:700; cursor:pointer}
+.tags{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px}
+.tag{background:var(--card); backdrop-filter:blur(10px); padding:6px 12px; border-radius:20px; font-size:0.9rem; cursor:pointer}
+.card{
+  background:var(--card); backdrop-filter:blur(12px); border:1px solid rgba(255,255,255,0.1);
+  border-radius:20px; padding:24px; margin-bottom:16px; animation:fadeIn 0.4s ease
+}
+@keyframes fadeIn{from{opacity:0; transform:translateY(10px)} to{opacity:1; transform:translateY(0)}}
+.current{display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:20px}
+.temp{font-size:4.5rem; font-weight:800; line-height:1}
+.details{display:grid; grid-template-columns:repeat(auto-fit, minmax(140px,1fr)); gap:12px; margin-top:16px}
+.detail{background:rgba(0,0,0,0.2); padding:14px; border-radius:12px}
+.detail span{color:var(--muted); font-size:0.85rem; display:block}
+.detail b{font-size:1.1rem}
+.hourly{display:flex; gap:12px; overflow-x:auto; padding-bottom:8px}
+.hour-item{min-width:80px; text-align:center; background:rgba(0,0,0,0.2); padding:10px; border-radius:12px}
+.forecast{display:grid; grid-template-columns:repeat(auto-fit, minmax(110px,1fr)); gap:10px}
+.forecast-day{text-align:center; background:rgba(0,0,0,0.2); padding:12px; border-radius:12px}
+.aqi{display:flex; align-items:center; gap:12px}
+.aqi-bar{flex:1; height:8px; background:#334155; border-radius:10px; overflow:hidden}
+.aqi-fill{height:100%; border-radius:10px}
+.aqi-1{background:#22c55e}.aqi-2{background:#84cc16}.aqi-3{background:#facc15}.aqi-4{background:#f97316}.aqi-5{background:#ef4444}
+.loading.skeleton{height:20px; background:#334155; border-radius:8px; animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1} 50%{opacity:0.5}}
+.error{background:#ef4444; padding:12px; border-radius:10px}
+.switch{display:flex; background:rgba(0,0,0,0.2); border-radius:8px; padding:4px}
+.switch button{background:none; border:none; color:var(--muted); padding:6px 10px; border-radius:6px; cursor:pointer}
+.switch button.active{background:var(--accent); color:#0f172a}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <h1>SkyCast Pro</h1>
+    <div class="switch">
+      <button onclick="getUserLocation()">📍</button>
+      <button id="cBtn" class="active" onclick="setUnit('metric')">°C</button>
+      <button id="fBtn" onclick="setUnit('imperial')">°F</button>
+    </div>
+  </div>
+
+  <div class="search">
+    <input type="text" id="cityInput" placeholder="Search city...">
+    <button onclick="getWeather()">Search</button>
+  </div>
+
+  <div id="recentTags" class="tags"></div>
+  <div id="weatherContainer"><div class="loading"><div class="skeleton" style="height:200px"></div></div></div>
+</div>
+
+<script>
+const API_KEY = "6e80489f20fac1b8516feb90f4d82edf";
+let UNIT = localStorage.getItem("unit") || "metric";
+let RECENT = JSON.parse(localStorage.getItem("recentCities")) || [];
+
+document.getElementById(UNIT === 'metric'? 'cBtn' : 'fBtn').classList.add('active');
+renderRecent();
+getWeather("Port Harcourt");
+
+// REGISTER SERVICE WORKER
+if('serviceWorker' in navigator){
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./service-worker.js');
+  });
+}
+
+// MAIN FUNCTION
+async function getWeather(city = null) {
+  const cityName = city || document.getElementById('cityInput').value.trim();
+  if(!cityName) return;
+  addToRecent(cityName);
+
+  const container = document.getElementById('weatherContainer');
+  container.innerHTML = `<div class="loading"><div class="skeleton" style="height:200px"></div><div class="skeleton"></div></div>`;
+
+  try {
+    const currentRes = await fetch(`https://api.openweathermap.org/data/2.5/weather?q=${cityName}&appid=${API_KEY}&units=${UNIT}`);
+    if(!currentRes.ok) throw new Error((await currentRes.json()).message);
+    const current = await currentRes.json();
+
+    const {lat, lon} = current.coord;
+    const [forecastRes, aqiRes] = await Promise.all([
+      fetch(`https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=${UNIT}`),
+      fetch(`https://api.openweathermap.org/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${API_KEY}`)
+    ]);
+    const forecast = await forecastRes.json();
+    const aqi = await aqiRes.json();
+
+    setBackground(current.weather[0].main.toLowerCase());
+    renderWeather(current, forecast, aqi);
+
+  } catch(error) {
+    container.innerHTML = `<div class="error">Error: ${error.message}</div>`;
+  }
+}
+
+function renderWeather(current, forecast, aqi) {
+  const container = document.getElementById('weatherContainer');
+  const u = UNIT === 'metric'? '°C' : '°F';
+  const windU = UNIT === 'metric'? 'm/s' : 'mph';
+  const icon = `https://openweathermap.org/img/wn/${current.weather[0].icon}@4x.png`;
+
+  const hourly = forecast.list.slice(0,8);
+  const daily = forecast.list.filter((_,i) => i % 8 === 0).slice(0,5);
+  const aqiLevel = aqi.list[0].main.aqi;
+  const aqiLabels = ['','Good','Fair','Moderate','Poor','Very Poor'];
+  const sunrise = new Date(current.sys.sunrise * 1000).toLocaleTimeString('en',{hour:'2-digit', minute:'2-digit'});
+  const sunset = new Date(current.sys.sunset * 1000).toLocaleTimeString('en',{hour:'2-digit', minute:'2-digit'});
+
+  container.innerHTML = `
+    <div class="card">
+      <h2>${current.name}, ${current.sys.country}</h2>
+      <div class="current">
+        <div>
+          <div class="temp">${Math.round(current.main.temp)}${u}</div>
+          <div>${current.weather[0].description}</div>
+        </div>
+        <img src="${icon}" width="120">
+      </div>
+      <div class="details">
+        <div class="detail"><span>Feels Like</span><b>${Math.round(current.main.feels_like)}${u}</b></div>
+        <div class="detail"><span>Humidity</span><b>${current.main.humidity}%</b></div>
+        <div class="detail"><span>Wind</span><b>${current.wind.speed} ${windU}</b></div>
+        <div class="detail"><span>Sunrise</span><b>${sunrise}</b></div>
+        <div class="detail"><span>Sunset</span><b>${sunset}</b></div>
+        <div class="detail"><span>Pressure</span><b>${current.main.pressure} hPa</b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Air Quality</h3>
+      <div class="aqi">
+        <b>${aqiLabels[aqiLevel]}</b>
+        <div class="aqi-bar"><div class="aqi-fill aqi-${aqiLevel}" style="width:${aqiLevel*20}%"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Next 24 Hours</h3>
+      <div class="hourly">
+        ${hourly.map(h => `
+          <div class="hour-item">
+            <div>${new Date(h.dt*1000).toLocaleTimeString('en',{hour:'2-digit'})}</div>
+            <img src="https://openweathermap.org/img/wn/${h.weather[0].icon}.png">
+            <b>${Math.round(h.main.temp)}${u}</b>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>5-Day Forecast</h3>
+      <div class="forecast">
+        ${daily.map(d => `
+          <div class="forecast-day">
+            <div>${new Date(d.dt*1000).toLocaleDateString('en',{weekday:'short'})}</div>
+            <img src="https://openweathermap.org/img/wn/${d.weather[0].icon}.png">
+            <b>${Math.round(d.main.temp)}${u}</b>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function setBackground(weather){
+  document.body.className = '';
+  if(weather.includes('clear')) document.body.classList.add('clear');
+  else if(weather.includes('cloud')) document.body.classList.add('clouds');
+  else if(weather.includes('rain') || weather.includes('drizzle')) document.body.classList.add('rain');
+  else if(weather.includes('snow')) document.body.classList.add('snow');
+}
+
+function getUserLocation() {
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const {latitude, longitude} = pos.coords;
+    const res = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${latitude}&lon=${longitude}&appid=${API_KEY}&units=${UNIT}`);
+    const data = await res.json();
+    getWeather(data.name);
+  });
+}
+
+function setUnit(unit){
+  UNIT = unit;
+  localStorage.setItem("unit", unit);
+  document.querySelectorAll('.switch button').forEach(b => b.classList.remove('active'));
+  document.getElementById(unit === 'metric'? 'cBtn' : 'fBtn').classList.add('active');
+  getWeather(document.getElementById('cityInput').value || RECENT[0]);
+}
+
+function addToRecent(city){
+  RECENT = [city,...RECENT.filter(c => c.toLowerCase()!== city.toLowerCase())].slice(0,5);
+  localStorage.setItem("recentCities", JSON.stringify(RECENT));
+  renderRecent();
+}
+
+function renderRecent(){
+  document.getElementById('recentTags').innerHTML = RECENT.map(c =>
+    `<span class="tag" onclick="getWeather('${c}')">${c}</span>`
+  ).join('');
+}
+
+document.getElementById('cityInput').addEventListener('keypress', e => {
+  if(e.key === 'Enter') getWeather();
+});
+</script>
+</body>
+</html>
